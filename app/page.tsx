@@ -100,7 +100,11 @@ export default function Home() {
     setData(null);
 
     try {
-      const res = await fetch(`/api/wrapped?username=${encodeURIComponent(username)}&year=${year}`);
+      const API_BASE = "https://bandcamp-wrapped.vercel.app";
+
+      const res = await fetch(
+        `${API_BASE}/api/wrapped?username=${encodeURIComponent(username)}&year=${year}`
+      );
       const json = await res.json();
 
       if (!res.ok) throw new Error(json.error || "Could not load this profile.");

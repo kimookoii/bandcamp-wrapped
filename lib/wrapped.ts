@@ -127,10 +127,12 @@ export function coverUrl(url: string, size: keyof typeof COVER_SIZE) {
   );
 }
 
-/** Same-origin copy of a cover, needed because bcbits.com sends no CORS header. */
+/** Proxy Bandcamp artwork through the Vercel backend for poster export. */
 export function exportableCoverUrl(url: string) {
+  const apiBase = "https://bandcamp-wrapped.vercel.app";
+
   return /^https:\/\/[^/]+\.bcbits\.com\//.test(url)
-    ? `/api/cover?src=${encodeURIComponent(coverUrl(url, "medium"))}`
+    ? `${apiBase}/api/cover?src=${encodeURIComponent(coverUrl(url, "medium"))}`
     : url;
 }
 
