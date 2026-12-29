@@ -1,14 +1,14 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Disc3, Download, Play } from "lucide-react";
-import { toPng } from "html-to-image";
 import { Artwork } from "@/components/Artwork";
 import { Dashboard } from "@/components/Dashboard";
 import { AlbumLink, buildFeatures, scopeLabel, type Feature } from "@/components/features";
 import { Poster, POSTER_HEIGHT, POSTER_WIDTH, PosterPreview } from "@/components/Poster";
 import { PosterEditor } from "@/components/PosterEditor";
 import { Slideshow } from "@/components/Slideshow";
+import { canShareFile, downloadFile, exportPoster } from "@/lib/exportPoster";
 import { DEFAULT_DESIGN, type PosterDesign } from "@/lib/poster";
 import { buildStory, coverUrl, plural, type StoryAlbum, type WrappedData } from "@/lib/wrapped";
 
@@ -83,6 +83,8 @@ export default function Home() {
   const [playing, setPlaying] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
+  /** Finished PNG waiting for the second tap that iPhone and iPad need. */
+  const [readyFile, setReadyFile] = useState<File | null>(null);
 
   const [design, setDesign] = useState<PosterDesign>(DEFAULT_DESIGN);
   const [picks, setPicks] = useState<StoryAlbum[]>([]);
@@ -121,6 +123,9 @@ export default function Home() {
     }
   }
 
+  // A prepared PNG no longer matches once the poster changes.
+  useEffect(() => setReadyFile(null), [data, picks, design]);
+
   async function downloadPoster() {
     const node = posterRef.current;
     if (!node || !story) return;
@@ -129,29 +134,34 @@ export default function Home() {
     setExportError("");
 
     try {
-      await document.fonts.ready;
-      await Promise.all(
-        [...node.querySelectorAll("img")].map((img) => img.decode().catch(() => undefined))
-      );
-
-      const png = await toPng(node, {
+      const png = await exportPoster(node, {
         width: POSTER_WIDTH,
         height: POSTER_HEIGHT,
-        pixelRatio: 2,
-        backgroundColor: design.colors.background,
-        // Covers share the path /api/cover and differ only in the query string.
-        includeQueryParams: true,
+        background: design.colors.background,
       });
+      const file = new File([png], `bandcamp-wrapped-${story.username}-${story.year}.png`, { type: "image/png" });
 
-      const a = document.createElement("a");
-      a.download = `bandcamp-wrapped-${story.username}-${story.year}.png`;
-      a.href = png;
-      a.click();
+      // Safari only opens the share sheet directly from a tap, not after waiting.
+      if (canShareFile(file)) setReadyFile(file);
+      else downloadFile(file);
     } catch (err) {
       console.error("Poster export failed:", err);
       setExportError("The poster could not be exported. Please try again.");
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function savePoster(file: File) {
+    setExportError("");
+
+    try {
+      await navigator.share({ files: [file] });
+    } catch (err) {
+      // Closing the share sheet is not an error.
+      if (err instanceof Error && err.name === "AbortError") return;
+      console.error("Sharing the poster failed:", err);
+      downloadFile(file);
     }
   }
 
@@ -176,7 +186,7 @@ export default function Home() {
         <select id="year" value={year} onChange={(e) => setYear(Number(e.target.value))}>
           {YEARS.map((y) => <option key={y}>{y}</option>)}
         </select>
-        <button className="button" disabled={loading}>
+        <button className="button" disabled={loading || exporting}>
           {loading ? "Reading…" : "Show my Wrapped"}
         </button>
       </div>
@@ -192,17 +202,28 @@ export default function Home() {
 
   const posterControls = story && (
     <>
-      <PosterEditor
-        design={design}
-        onDesignChange={setDesign}
-        albums={story.albumPool}
-        picks={picks}
-        onPicksChange={setPicks}
-      />
-      <button className="button" onClick={downloadPoster} disabled={exporting}>
-        <Download size={17} /> {exporting ? "Preparing PNG…" : "Download poster"}
+      {/* The poster must not change while it is being exported. */}
+      <div inert={exporting}>
+        <PosterEditor
+          design={design}
+          onDesignChange={setDesign}
+          albums={story.albumPool}
+          picks={picks}
+          onPicksChange={setPicks}
+        />
+      </div>
+      <button
+        className="button"
+        onClick={() => (readyFile ? savePoster(readyFile) : downloadPoster())}
+        disabled={exporting}
+      >
+        <Download size={17} /> {exporting ? "Preparing PNG…" : readyFile ? "Save poster" : "Download poster"}
       </button>
-      <p className="form-note">PNG, 1080 × 1920 px, ready for Instagram Stories.</p>
+      <p className="form-note" role="status">
+        {readyFile
+          ? "Your poster is ready. Tap Save poster, then choose Save Image."
+          : "PNG, 1080 × 1920 px, ready for Instagram Stories."}
+      </p>
       {exportError && <p className="error" role="alert">{exportError}</p>}
     </>
   );
